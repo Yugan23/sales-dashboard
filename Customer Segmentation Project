@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+import argparse
+import numpy as np
+import pandas as pd
+
+def generate_customers(n=1000, seed=42):
+    np.random.seed(seed)
+    # Demographics
+    ages = np.clip(np.random.normal(40, 12, n).astype(int), 18, 80)
+    genders = np.random.choice(['Male','Female','Other'], size=n, p=[0.48,0.48,0.04])
+    incomes = np.clip((np.random.normal(60000, 30000, n)).astype(int), 8000, 250000)
+    locations = np.random.choice(['Urban','Suburban','Rural'], size=n, p=[0.5,0.35,0.15])
+    # Behavior / purchases
+    recency = np.abs(np.random.exponential(scale=30, size=n)).astype(int)  # days since last purchase
+    frequency = np.random.poisson(lam=6, size=n)  # purchases per year
+    avg_order = np.round(np.abs(np.random.normal(80, 60, n)),2)
+    category_pref = np.random.choice(['Electronics','Clothing','Grocery','Home','Sports','Beauty'], size=n, p=[0.15,0.2,0.35,0.15,0.08,0.07])
+
+    df = pd.DataFrame({
+        'customer_id': [f"CUST{100000+i}" for i in range(n)],
+        'age': ages,
+        'gender': genders,
+        'income': incomes,
+        'location': locations,
+        'recency_days': recency,
+        'frequency_per_year': frequency,
+        'avg_order_value': avg_order,
+        'preferred_category': category_pref
+    })
+    return df
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--n_customers', type=int, default=1000)
+    parser.add_argument('--out', type=str, default='data/customers.csv')
+    parser.add_argument('--seed', type=int, default=42)
+    args = parser.parse_args()
+    df = generate_customers(n=args.n_customers, seed=args.seed)
+    df.to_csv(args.out, index=False)
+    print(f"Saved {len(df)} customers to {args.out}")
