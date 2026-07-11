@@ -1,0 +1,76 @@
+# Data Cleaning & Reporting Automation Script
+# This Python script automates data cleaning and reporting.
+# Requirements: pandas, matplotlib, openpyxl libraries
+
+import pandas as pd
+import matplotlib.pyplot as plt
+
+# 1. Load data from Excel file
+input_file = 'input_data.xlsx'  # Replace with your actual file name
+df = pd.read_excel(input_file)
+
+# 2. Data Cleaning
+
+# Handle missing values
+# Option: fill missing numeric values with median
+numeric_cols = df.select_dtypes(include='number').columns
+for col in numeric_cols:
+    median_val = df[col].median()
+    df[col].fillna(median_val, inplace=True)
+
+# Fill missing categorical values with mode
+categorical_cols = df.select_dtypes(include='object').columns
+for col in categorical_cols:
+    mode_val = df[col].mode()[0]
+    df[col].fillna(mode_val, inplace=True)
+
+# Remove duplicates
+df.drop_duplicates(inplace=True)
+
+# Fix inconsistent data: lowercase all text in categorical columns
+for col in categorical_cols:
+    df[col] = df[col].str.lower()
+
+# 3. Generate automated report
+
+# Summary statistics
+summary = df.describe(include='all')
+
+# Save summary to Excel
+with pd.ExcelWriter('cleaned_data_report.xlsx') as writer:
+    df.to_excel(writer, sheet_name='Cleaned Data', index=False)
+    summary.to_excel(writer, sheet_name='Summary Statistics')
+
+# 4. Visual summaries - save plots
+
+# Histogram for numeric columns
+for col in numeric_cols:
+    plt.figure(figsize=(8, 4))
+    df[col].hist(bins=20, color='skyblue')
+    plt.title(f'Histogram of {col}')
+    plt.xlabel(col)
+    plt.ylabel('Frequency')
+    plt.tight_layout()
+    plt.savefig(f'histogram_{col}.png')
+    plt.close()
+
+# Bar plot for categorical columns (top 10 categories)
+for col in categorical_cols:
+    plt.figure(figsize=(8, 4))
+    df[col].value_counts().head(10).plot(kind='bar', color='lightgreen')
+    plt.title(f'Top 10 Categories in {col}')
+    plt.xlabel(col)
+    plt.ylabel('Count')
+    plt.tight_layout()
+    plt.savefig(f'barplot_{col}.png')
+    plt.close()
+
+print("Data cleaning and reporting complete.")
+print("Cleaned data and summary saved as 'cleaned_data_report.xlsx'.")
+print("Plots saved as PNG files in the current directory.")
+
+# Instructions:
+# 1. Place your input Excel file in the same folder as this script.
+# 2. Rename input_data.xlsx to your file name or update the input_file variable.
+# 3. Run the script using Python.
+# 4. Check output Excel and PNG plot files.
