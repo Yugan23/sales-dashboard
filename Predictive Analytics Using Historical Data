@@ -1,0 +1,223 @@
+predictive_analytics.py
+
+Single-file predictive analytics demo:
+
+Generates synthetic historical time series (or loads from CSV)
+Trains ARIMA (pmdarima) and RandomForest (scikit-learn) forecasts
+Evaluates (MAE, RMSE, MAPE), saves forecasts, models, metrics, and plots
+Usage:
+  python predictive_analytics.py --outdir results
+  python predictive_analytics.py --input data/time_series.csv --outdir results
+
+Requirements:
+  pandas, numpy, scikit-learn, matplotlib, seaborn, pmdarima, statsmodels, joblib
+"""
+
+import os
+import argparse
+import json
+from datetime import datetime
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+import joblib
+
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import TimeSeriesSplit, GridSearchCV
+from sklearn.metrics import mean_absolute_error, mean_squared_error
+import pmdarima as pm
+from statsmodels.tools.eval_measures import rmse
+
+sns.set(style="whitegrid")
+
+def generate_series(periods=365, freq="D", seed=42):
+    np.random.seed(seed)
+    idx = pd.date_range(end=pd.Timestamp.today().normalize(), periods=periods, freq=freq)
+    t = np.arange(periods)
+    trend = 0.03 * t
+    # weekly seasonality for daily, yearly for monthly
+    period = 7 if freq == "D" else 12
+    seasonal = 10 * np.sin(2 * np.pi * t / period)
+    noise = np.random.normal(0, 3, periods)
+    level = 50
+    values = level + trend + seasonal + noise
+    df = pd.DataFrame({"ds": idx, "y": values})
+    return df
+
+def load_or_generate(path=None, periods=365, freq="D"):
+    if path and os.path.exists(path):
+        df = pd.read_csv(path, parse_dates=["ds"])
+        df = df.sort_values("ds").reset_index(drop=True)
+        return df
+    return generate_series(periods=periods, freq=freq)
+
+def train_arima(train_series, forecast_periods, seasonal_m=7):
+    model = pm.auto_arima(
+        train_series,
+        seasonal=True,
+        m=seasonal_m,
+        error_action="ignore",
+        suppress_warnings=True,
+        stepwise=True,
+    )
+    forecast = model.predict(n_periods=forecast_periods)
+    return model, np.asarray(forecast)
+
+def create_lag_features(df, lags=(1, 7, 14, 28)):
+    df2 = df.copy()
+    for l in lags:
+        df2[f"lag_{l}"] = df2["y"].shift(l)
+    df2["dayofweek"] = df2["ds"].dt.dayofweek
+    df2["month"] = df2["ds"].dt.month
+    df2 = df2.dropna().reset_index(drop=True)
+    return df2
+
+def train_regression(df, test_size=0.2):
+    df2 = create_lag_features(df)
+    n = len(df2)
+    split = int(n * (1 - test_size))
+    X = df2.drop(columns=["ds", "y"])
+    y = df2["y"]
+    X_train, X_test = X.iloc[:split], X.iloc[split:]
+    y_train, y_test = y.iloc[:split], y.iloc[split:]
+
+text
+
+Collapse
+
+
+ Copy
+
+tscv = TimeSeriesSplit(n_splits=min(3, max(2, split // 10)))
+param_grid = {"n_estimators": [50, 100], "max_depth": [5, 10, None]}
+rf = RandomForestRegressor(random_state=42)
+g = GridSearchCV(rf, param_grid, cv=tscv, scoring="neg_mean_absolute_error", n_jobs=-1)
+g.fit(X_train, y_train)
+best = g.best_estimator_
+preds = best.predict(X_test)
+metrics = {
+    "MAE": mean_absolute_error(y_test, preds),
+    "RMSE": mean_squared_error(y_test, preds, squared=False),
+    "MAPE": float(np.mean(np.abs((y_test - preds) / y_test)) * 100),
+}
+return best, preds, y_test.reset_index(drop=True), metrics, X_test.index
+def save_metrics(metrics_dict, path):
+    with open(path, "w") as f:
+        json.dump(metrics_dict, f, indent=2)
+
+def plot_forecasts(df, arima_forecast, arima_index, rf_true, rf_pred, rf_index, outdir):
+    os.makedirs(outdir, exist_ok=True)
+    plt.figure(figsize=(10, 5))
+    plt.plot(df["ds"], df["y"], label="history", color="#4C72B0")
+    if arima_forecast is not None:
+        plt.plot(arima_index, arima_forecast, label="ARIMA forecast", color="#55A868")
+    if rf_true is not None:
+        test_idx = df["ds"].iloc[rf_index]
+        plt.plot(test_idx, rf_true, label="true (RF test)", color="#C44E52")
+        plt.plot(test_idx, rf_pred, label="RF pred", color="#8172B2", linestyle="--")
+    plt.legend()
+    plt.title("Historical vs Forecast")
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "forecast_plot.png"), dpi=150)
+    plt.close()
+
+text
+
+Collapse
+
+
+ Copy
+
+# Residuals plot for RF if available
+if rf_true is not None:
+    resid = rf_true - rf_pred
+    plt.figure(figsize=(8, 4))
+    sns.histplot(resid, kde=True, color="#7B8CA3")
+    plt.title("RF Residuals Distribution")
+    plt.tight_layout()
+    plt.savefig(os.path.join(outdir, "rf_residuals.png"), dpi=150)
+    plt.close()
+def evaluate_and_save(df, outdir, arima_model, arima_forecast, arima_index, rf_model, rf_preds, rf_true, rf_metrics, rf_index):
+    os.makedirs(outdir, exist_ok=True)
+
+text
+
+Collapse
+
+
+ Copy
+
+# Save ARIMA outputs
+if arima_forecast is not None:
+    arima_df = pd.DataFrame({"ds": arima_index, "arima_forecast": arima_forecast})
+    arima_df.to_csv(os.path.join(outdir, "arima_forecast.csv"), index=False)
+    joblib.dump(arima_model, os.path.join(outdir, "arima_model.joblib"))
+
+# Save RF outputs
+if rf_preds is not None:
+    rf_df = pd.DataFrame({
+        "ds": df["ds"].iloc[rf_index].values,
+        "y_true": rf_true.values,
+        "rf_pred": rf_preds,
+    })
+    rf_df.to_csv(os.path.join(outdir, "rf_forecast.csv"), index=False)
+    joblib.dump(rf_model, os.path.join(outdir, "rf_model.joblib"))
+
+# Save metrics
+metrics = {"arima": {}, "random_forest": rf_metrics}
+if arima_forecast is not None:
+    arima_mae = float(mean_absolute_error(df["y"].loc[df["ds"].isin(arima_index)].values, arima_forecast))
+    arima_rmse = float(rmse(df["y"].loc[df["ds"].isin(arima_index)].values, arima_forecast))
+    arima_mape = float(np.mean(np.abs((df["y"].loc[df["ds"].isin(arima_index)].values - arima_forecast) / df["y"].loc[df["ds"].isin(arima_index)].values)) * 100)
+    metrics["arima"] = {"MAE": arima_mae, "RMSE": arima_rmse, "MAPE": arima_mape}
+save_metrics(metrics, os.path.join(outdir, "metrics.json"))
+
+# Plots
+plot_forecasts(df, arima_forecast, arima_index, rf_true, rf_preds, rf_index, outdir)
+def parse_args():
+    p = argparse.ArgumentParser(description="Predictive Analytics single-file demo")
+    p.add_argument("--input", type=str, default=None, help="Path to input CSV with columns ds (date) and y (value). If omitted, synthetic series is generated.")
+    p.add_argument("--outdir", type=str, default="results", help="Output directory")
+    p.add_argument("--periods", type=int, default=365, help="Periods for synthetic generation when input not provided")
+    p.add_argument("--freq", type=str, default="D", help="Frequency for synthetic generation (D or M)")
+    p.add_argument("--seed", type=int, default=42, help="Random seed for generation")
+    return p.parse_args()
+
+def main():
+    args = parse_args()
+    df = load_or_generate(args.input, periods=args.periods, freq=args.freq)
+    df = df.sort_values("ds").reset_index(drop=True)
+
+text
+
+Collapse
+
+
+ Copy
+
+os.makedirs(args.outdir, exist_ok=True)
+
+# Hold-out last 20% for evaluation (for ARIMA and RF)
+cut = int(len(df) * 0.8)
+train_df = df.iloc[:cut].reset_index(drop=True)
+test_df = df.iloc[cut:].reset_index(drop=True)
+
+# ARIMA training & forecast
+seasonal_m = 7 if args.freq == "D" else 12
+arima_model, arima_forecast = train_arima(train_df["y"], forecast_periods=len(test_df), seasonal_m=seasonal_m)
+arima_index = test_df["ds"].values
+
+# Regression (RandomForest) using lag features built on full df and test split inside function
+rf_model, rf_preds, rf_true, rf_metrics, rf_idx = train_regression(df, test_size=0.2)
+
+# Save & evaluate
+evaluate_and_save(df, args.outdir, arima_model, arima_forecast, arima_index, rf_model, rf_preds, rf_true, rf_metrics, rf_idx)
+
+# Print summary
+print(f"Saved outputs to {args.outdir}")
+print("Random Forest metrics:", rf_metrics)
+if arima_forecast is not None:
+    print("ARIMA forecast produced for", len(arima_forecast), "periods")
+if name == "main":
+    main()
